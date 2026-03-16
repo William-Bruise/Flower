@@ -76,7 +76,7 @@ def main():
         args.batch_size = args.batch_size_train
         print('Training...')
         data_loaders = DataLoaders(
-            args.dataset, args.batch_size_train, args.batch_size_train).load_data()
+            args.dataset, args.batch_size_train, args.batch_size_train, args=args).load_data()
         if args.model == "ot" or args.model == "flow_indp":
             generative_method = FLOW_MATCHING(model, device, args)
         elif args.model == "gradient_step":
@@ -122,7 +122,7 @@ def main():
 
         if args.compute_metrics:
             print('Computing metrics...')
-            data_loaders = DataLoaders(args.dataset, 5000, 5000).load_data()
+            data_loaders = DataLoaders(args.dataset, 5000, 5000, args=args).load_data()
             metric = ComputeMetric(
                 data_loaders, generative_method, device, args)
             metric.compute_metrics(5000)
@@ -193,7 +193,7 @@ def main():
             args.problem, args.method))
         print('sigma_noise', sigma_noise)
         data_loaders = DataLoaders(
-            args.dataset, args.batch_size_ip, args.batch_size_ip).load_data()
+            args.dataset, args.batch_size_ip, args.batch_size_ip, args=args).load_data()
         if args.noise_type == 'laplace':
             args.save_path = os.path.join(
                 args.root, 'results_laplace', args.dataset, args.model, args.problem, args.method, args.eval_split)

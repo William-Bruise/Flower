@@ -12,13 +12,15 @@ import skimage.io as io
 import matplotlib.pyplot as plt
 import pickle
 import logging
+from scipy.io import loadmat
 
 
 class DataLoaders:
-    def __init__(self, dataset_name, batch_size_train, batch_size_test):
+    def __init__(self, dataset_name, batch_size_train, batch_size_test, args=None):
         self.dataset_name = dataset_name
         self.batch_size_train = batch_size_train
         self.batch_size_test = batch_size_test
+        self.args = args
 
     def load_data(self):
 
@@ -109,6 +111,33 @@ class DataLoaders:
                 batch_size=self.batch_size_train,
                 shuffle=True,
                 collate_fn=custom_collate, drop_last=True)
+
+        elif self.dataset_name == 'hsi_mat':
+            data_dir = './data/'
+            if self.args is not None and hasattr(self.args, 'hsi_data_dir'):
+                data_dir = self.args.hsi_data_dir
+
+            mat_key = None
+            if self.args is not None and hasattr(self.args, 'hsi_mat_key'):
+                mat_key = self.args.hsi_mat_key
+
+            dataset = HSIMatDataset(data_dir=data_dir, mat_key=mat_key)
+            train_loader = DataLoader(
+                dataset,
+                batch_size=self.batch_size_train,
+                shuffle=True,
+                collate_fn=custom_collate,
+                drop_last=True)
+            val_loader = DataLoader(
+                dataset,
+                batch_size=self.batch_size_test,
+                shuffle=False,
+                collate_fn=custom_collate)
+            test_loader = DataLoader(
+                dataset,
+                batch_size=self.batch_size_test,
+                shuffle=False,
+                collate_fn=custom_collate)
 
         else:
             raise ValueError("The dataset your entered does not exist")
@@ -271,6 +300,59 @@ class AFHQDataset(Dataset):
         if self.transform:
             image = self.transform(image)
         return image, 0
+
+
+class HSIMatDataset(Dataset):
+    """Generic hyperspectral dataset from .mat files."""
+
+    def __init__(self, data_dir='./data/', mat_key=None):
+        self.data_dir = data_dir
+        self.mat_key = mat_key
+        self.files = sorted([
+            os.path.join(self.data_dir, fname)
+            for fname in os.listdir(self.data_dir)
+            if fname.lower().endswith('.mat')
+        ])
+        if len(self.files) == 0:
+            raise RuntimeError(f'No .mat file found in {self.data_dir}.')
+
+    def __len__(self):
+        return len(self.files)
+
+    def _extract_cube(self, mat_dict):
+        if self.mat_key is not None and self.mat_key in mat_dict:
+            cube = mat_dict[self.mat_key]
+            return cube
+
+        for key, value in mat_dict.items():
+            if key.startswith('__'):
+                continue
+            if isinstance(value, np.ndarray) and value.ndim == 3:
+                return value
+
+        raise ValueError('No 3D hyperspectral cube found in .mat file.')
+
+    def __getitem__(self, idx):
+        mat_path = self.files[idx]
+        mat_dict = loadmat(mat_path)
+        cube = self._extract_cube(mat_dict)
+        cube = cube.astype(np.float32)
+
+        # Convert HxWxC -> CxHxW
+        if cube.shape[0] != cube.shape[1] and cube.shape[0] < cube.shape[-1]:
+            cube = np.transpose(cube, (2, 0, 1))
+        elif cube.shape[-1] <= cube.shape[0]:
+            cube = np.transpose(cube, (2, 0, 1))
+
+        cube = torch.from_numpy(cube)
+
+        # Normalize each sample to [-1, 1] for compatibility with pretrained FM models.
+        c_min = cube.amin(dim=(1, 2), keepdim=True)
+        c_max = cube.amax(dim=(1, 2), keepdim=True)
+        cube = (cube - c_min) / (c_max - c_min + 1e-6)
+        cube = 2 * cube - 1
+
+        return cube.float(), 0
 
 
 

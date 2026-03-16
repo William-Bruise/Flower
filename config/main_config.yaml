@@ -1,5 +1,5 @@
 EVAL:
-    dataset: 'afhq_cat'                # dataset name (mnist, celeba, celeba_hq, afhq_cat)
+    dataset: 'afhq_cat'                # dataset name (celeba, celebahq, afhq_cat, hsi_mat)
     model: 'ot'             #model (ot, rectified)
     root: './'                      # root directory for the experiment
     seed: 0                         # random seed
