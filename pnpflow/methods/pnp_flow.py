@@ -1,10 +1,10 @@
 import torch
-import torch
 import numpy as np
 import os
 from time import perf_counter
 import pnpflow.image_generation.models.utils as mutils
 import pnpflow.utils as utils
+from pnpflow.hsi_adapter import HyperspectralFlowAdapter, freeze_module
 
 
 class PNP_FLOW(object):
@@ -14,8 +14,25 @@ class PNP_FLOW(object):
         self.args = args
         self.model = model.to(device)
         self.method = args.method
+        self.use_hsi_adapter = getattr(args, 'use_hsi_adapter', False)
+        if self.use_hsi_adapter:
+            freeze_module(self.model)
+            self.fm_input_channels = getattr(args, 'fm_input_channels', 3)
+            self.adapter = HyperspectralFlowAdapter(
+                fm_out_channels=self.fm_input_channels,
+                eigen_channels=args.hsi_eigen_channels,
+                hsi_channels=args.num_channels,
+            ).to(device)
+            self.adapter_opt = torch.optim.Adam(
+                self.adapter.parameters(), lr=getattr(args, 'adapter_lr', 1e-4))
 
     def model_forward(self, x, t):
+        if self.use_hsi_adapter:
+            x_rgb = x[:, :self.fm_input_channels]
+            flow_rgb = self.model(x_rgb, t)
+            flow_hsi, _ = self.adapter(flow_rgb)
+            return flow_hsi
+
         if self.args.model == "ot":
             return self.model(x, t)
 
@@ -42,6 +59,19 @@ class PNP_FLOW(object):
             return H_adj(2*torch.heaviside(H(x)-y, torch.zeros_like(H(x)))-1)/self.args.sigma_noise
         else:
             raise ValueError('Noise type not supported')
+
+    def update_adapter_with_fidelity(self, x, t, noisy_img, H):
+        if not self.use_hsi_adapter:
+            return
+
+        self.adapter.train()
+        flow = self.model_forward(x, t)
+        x_pred = x + (1 - t.view(-1, 1, 1, 1)) * flow
+        resid = H(x_pred) - noisy_img
+        loss = 0.5 * (resid ** 2).mean() / (self.args.sigma_noise ** 2)
+        self.adapter_opt.zero_grad()
+        loss.backward()
+        self.adapter_opt.step()
 
     def interpolation_step(self, x, t):
         return t * x + torch.randn_like(x) * (1 - t)
@@ -98,31 +128,33 @@ class PNP_FLOW(object):
             if self.args.compute_memory:
                 torch.cuda.reset_max_memory_allocated(self.device)
 
-            with torch.no_grad():
-                for count, iteration in enumerate(range(int(steps))):
-                    if self.args.compute_time:
-                        time_counter_1 = perf_counter()
+            for count, iteration in enumerate(range(int(steps))):
+                if self.args.compute_time:
+                    time_counter_1 = perf_counter()
 
-                    t1 = torch.ones(
-                        len(x), device=self.device) * delta * iteration
-                    lr_t = self.learning_rate_strat(lr, t1)
+                t1 = torch.ones(
+                    len(x), device=self.device) * delta * iteration
+                lr_t = self.learning_rate_strat(lr, t1)
 
-                    z = x - lr_t * \
-                        self.grad_datafit(x, noisy_img, H, H_adj)
+                self.update_adapter_with_fidelity(x, t1, noisy_img, H)
 
-                    x_new = torch.zeros_like(x)
-                    for _ in range(num_samples):
+                z = x - lr_t * \
+                    self.grad_datafit(x, noisy_img, H, H_adj)
+
+                x_new = torch.zeros_like(x)
+                for _ in range(num_samples):
+                    with torch.no_grad():
                         z_tilde = self.interpolation_step(
                             z, t1.view(-1, 1, 1, 1))
                         x_new += self.denoiser(z_tilde, t1)
 
-                    x_new /= num_samples
-                    x = x_new
+                x_new /= num_samples
+                x = x_new
 
-                    if self.args.compute_time:
-                        torch.cuda.synchronize()
-                        time_counter_2 = perf_counter()
-                        time_per_batch += time_counter_2 - time_counter_1
+                if self.args.compute_time:
+                    torch.cuda.synchronize()
+                    time_counter_2 = perf_counter()
+                    time_per_batch += time_counter_2 - time_counter_1
 
                     '''if self.args.save_results:
                         if iteration % 50 == 0 or self.should_save_image(iteration, steps):

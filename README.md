@@ -82,6 +82,22 @@ Our comparisons build upon the [PnP-Flow]( https://github.com/annegnx/PnP-Flow) 
 
 Use the bash scripts in the ```scripts/``` folder.
 
+### Quick one-command launcher
+
+You can also run inverse tasks from a single entrypoint:
+
+```bash
+python run_inverse_tasks.py --dataset hsi_mat --model ot --method pnp_flow --tasks all --device cuda:0
+```
+
+Or specify a subset of tasks:
+
+```bash
+python run_inverse_tasks.py --dataset hsi_mat --model ot --method pnp_flow --tasks denoising superresolution
+```
+
+This script forwards options to `main.py --opts ...` and is convenient when switching between different inverse problems.
+
 Visual and numerical results will be saved in the ```results/``` folder.
 
 The available methods are
@@ -137,4 +153,3 @@ which builds upon:
 - [DiffPIR](https://openaccess.thecvf.com/content/CVPR2023W/NTIRE/papers/Zhu_Denoising_Diffusion_Models_for_Plug-and-Play_Image_Restoration_CVPRW_2023_paper.pdf) from the [DeepInv](https://deepinv.github.io/deepinv/stubs/deepinv.sampling.DiffPIR.html#deepinv.sampling.DiffPIR) library
 - The folder ImageGeneration is copied from the [Rectified Flow](https://github.com/gnobitab/RectifiedFlow) repository.
 - We thank Anne Gagneux and Ségolène Martin for their assistance in reproducing PnP-Flow results.
-

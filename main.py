@@ -76,7 +76,7 @@ def main():
         args.batch_size = args.batch_size_train
         print('Training...')
         data_loaders = DataLoaders(
-            args.dataset, args.batch_size_train, args.batch_size_train).load_data()
+            args.dataset, args.batch_size_train, args.batch_size_train, args=args).load_data()
         if args.model == "ot" or args.model == "flow_indp":
             generative_method = FLOW_MATCHING(model, device, args)
         elif args.model == "gradient_step":
@@ -122,88 +122,52 @@ def main():
 
         if args.compute_metrics:
             print('Computing metrics...')
-            data_loaders = DataLoaders(args.dataset, 5000, 5000).load_data()
+            data_loaders = DataLoaders(args.dataset, 5000, 5000, args=args).load_data()
             metric = ComputeMetric(
                 data_loaders, generative_method, device, args)
             metric.compute_metrics(5000)
             print('Computing metrics done!')
 
-        if args.problem == "denoising":
-            if args.noise_type == 'laplace':
-                sigma_noise = 0.3
-            elif args.noise_type == 'gaussian':
-                sigma_noise = 0.2
-            degradation = Denoising()
+        def build_problem(problem_name):
+            if problem_name == "denoising":
+                sigma_noise = 0.3 if args.noise_type == 'laplace' else 0.2
+                return Denoising(), sigma_noise
+            if problem_name == "inpainting":
+                sigma_noise = 0.3 if args.noise_type == 'laplace' else 0.05
+                half_size_mask = 20 if args.dim_image == 128 else 40
+                return BoxInpainting(half_size_mask), sigma_noise
+            if problem_name == "paintbrush_inpainting":
+                sigma_noise = 0.3 if args.noise_type == 'laplace' else 0.05
+                return PaintbrushInpainting(), sigma_noise
+            if problem_name == "random_inpainting":
+                sigma_noise = 0.3 if args.noise_type == 'laplace' else 0.01
+                return RandomInpainting(0.7), sigma_noise
+            if problem_name == "superresolution":
+                sf = 2 if args.dim_image == 128 else 4
+                print(f'Superresolution with scale factor {sf}')
+                sigma_noise = 0.3 if args.noise_type == 'laplace' else 0.05
+                return Superresolution(sf, args.dim_image), sigma_noise
+            if problem_name == "gaussian_deblurring_FFT":
+                sigma_blur = 1.0 if args.dim_image == 128 else 3.0
+                sigma_noise = 0.3 if args.noise_type == 'laplace' else 0.05
+                return GaussianDeblurring(
+                    sigma_blur, 61, "fft", args.num_channels, args.dim_image, device), sigma_noise
+            raise ValueError(f"Unsupported problem: {problem_name}")
 
-        elif args.problem == "inpainting":
-            if args.noise_type == 'laplace':
-                sigma_noise = 0.3
-            elif args.noise_type == 'gaussian':
-                sigma_noise = 0.05
-            if args.dim_image == 128:
-                half_size_mask = 20
-            elif args.dim_image == 256:
-                half_size_mask = 40
-            degradation = BoxInpainting(half_size_mask)
+        if args.problem == 'all':
+            problems = [
+                "denoising",
+                "inpainting",
+                "paintbrush_inpainting",
+                "random_inpainting",
+                "superresolution",
+                "gaussian_deblurring_FFT",
+            ]
+        else:
+            problems = [args.problem]
 
-        elif args.problem == "paintbrush_inpainting":
-            if args.noise_type == 'laplace':
-                sigma_noise = 0.3
-            elif args.noise_type == 'gaussian':
-                sigma_noise = 0.05
-            degradation = PaintbrushInpainting()
-
-        elif args.problem == "random_inpainting":
-            if args.noise_type == 'laplace':
-                sigma_noise = 0.3
-            elif args.noise_type == 'gaussian':
-                sigma_noise = 0.01
-            p = 0.7
-            degradation = RandomInpainting(p)
-
-        elif args.problem == "superresolution":
-            if args.dim_image == 128:
-                print('Superresolution with scale factor 2')
-                sf = 2
-            elif args.dim_image == 256:
-                print('Superresolution with scale factor 4')
-                sf = 4
-            if args.noise_type == 'laplace':
-                sigma_noise = 0.3
-
-            elif args.noise_type == 'gaussian':
-                sigma_noise = 0.05
-            degradation = Superresolution(sf, args.dim_image)
-
-        elif args.problem == "gaussian_deblurring_FFT":
-            if args.dim_image == 128:
-                sigma_blur = 1.0
-            elif args.dim_image == 256:
-                sigma_blur = 3.0
-
-            if args.noise_type == 'laplace':
-                sigma_noise = 0.3
-            elif args.noise_type == 'gaussian':
-                sigma_noise = 0.05
-            kernel_size = 61
-            degradation = GaussianDeblurring(
-                sigma_blur, kernel_size, "fft", args.num_channels, args.dim_image, device)
-
-        print('Solving the {} inverse problem with the method {}...'.format(
-            args.problem, args.method))
-        print('sigma_noise', sigma_noise)
         data_loaders = DataLoaders(
-            args.dataset, args.batch_size_ip, args.batch_size_ip).load_data()
-        if args.noise_type == 'laplace':
-            args.save_path = os.path.join(
-                args.root, 'results_laplace', args.dataset, args.model, args.problem, args.method, args.eval_split)
-        elif args.noise_type == 'gaussian':
-            args.save_path = os.path.join(
-                args.root, 'results', args.dataset, args.model, args.problem, args.method, args.eval_split)
-        try:
-            os.makedirs(args.save_path)
-        except FileExistsError:
-            pass
+            args.dataset, args.batch_size_ip, args.batch_size_ip, args=args).load_data()
 
         if args.method == 'pnp_flow':
             method = PNP_FLOW(model, device, args)
@@ -224,7 +188,22 @@ def main():
         else:
             raise ValueError("The method your entered does not exist")
 
-        method.run_method(data_loaders, degradation, sigma_noise)
+        for problem_name in problems:
+            args.problem = problem_name
+            degradation, sigma_noise = build_problem(problem_name)
+            print('Solving the {} inverse problem with the method {}...'.format(
+                args.problem, args.method))
+            print('sigma_noise', sigma_noise)
+
+            if args.noise_type == 'laplace':
+                args.save_path = os.path.join(
+                    args.root, 'results_laplace', args.dataset, args.model, args.problem, args.method, args.eval_split)
+            elif args.noise_type == 'gaussian':
+                args.save_path = os.path.join(
+                    args.root, 'results', args.dataset, args.model, args.problem, args.method, args.eval_split)
+
+            os.makedirs(args.save_path, exist_ok=True)
+            method.run_method(data_loaders, degradation, sigma_noise)
 
 
 if __name__ == "__main__":
